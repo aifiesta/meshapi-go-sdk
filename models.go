@@ -2,6 +2,7 @@ package meshapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strconv"
 	"strings"
@@ -10,6 +11,68 @@ import (
 // ModelsResource provides access to the /v1/models endpoints.
 type ModelsResource struct {
 	http *httpClient
+}
+
+// ---------------------------------------------------------------------------
+// Model parameters (GET /v1/models/{model_id}/parameters)
+// ---------------------------------------------------------------------------
+
+// Parameter support values reported by GET /v1/models/{model_id}/parameters.
+const (
+	// ParameterSupportAll means every provider of the model supports the parameter.
+	ParameterSupportAll = "all"
+	// ParameterSupportSome means only some providers of the model support it.
+	ParameterSupportSome = "some"
+	// ParameterSupportNone means no provider of the model supports it.
+	ParameterSupportNone = "none"
+	// ParameterSupportUnknown means no provider has a verdict for the
+	// parameter yet. An unknown parameter names no provider.
+	ParameterSupportUnknown = "unknown"
+)
+
+// ModelParameter describes one parameter of a model's request surface.
+type ModelParameter struct {
+	// Name is the parameter name, e.g. "temperature".
+	Name string `json:"name"`
+	// Description is a human-readable description of the parameter.
+	Description string `json:"description,omitempty"`
+	// Schema is the JSON Schema of the parameter's value.
+	Schema json.RawMessage `json:"schema,omitempty"`
+	// Defaults maps an endpoint to the value assumed when a request to that
+	// endpoint omits the parameter.
+	Defaults map[string]json.RawMessage `json:"defaults,omitempty"`
+	// Endpoints lists how the parameter is spelled on each endpoint.
+	Endpoints json.RawMessage `json:"endpoints,omitempty"`
+	// Support is one of ParameterSupportAll, ParameterSupportSome,
+	// ParameterSupportNone or ParameterSupportUnknown.
+	Support string `json:"support"`
+	// Providers lists the providers that support the parameter.
+	Providers []string `json:"providers,omitempty"`
+}
+
+// ModelParameters is the response of GET /v1/models/{model_id}/parameters.
+type ModelParameters struct {
+	// ModelID is the model the parameters belong to.
+	ModelID string `json:"model_id,omitempty"`
+	// Published reports whether parameter support is published for the model.
+	Published bool `json:"published"`
+	// Parameters lists every parameter of the model's surface.
+	Parameters []ModelParameter `json:"parameters"`
+}
+
+// Supported returns the names of parameters whose Support is
+// ParameterSupportAll. These match the model's supported_parameters.
+func (p *ModelParameters) Supported() []string {
+	if p == nil {
+		return nil
+	}
+	var out []string
+	for _, param := range p.Parameters {
+		if param.Support == ParameterSupportAll {
+			out = append(out, param.Name)
+		}
+	}
+	return out
 }
 
 // List returns all available models. Pass optional params to filter by free,
@@ -99,15 +162,39 @@ func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (
 // characters are percent-encoded per segment.
 func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelInfo, error) {
 	var m ModelInfo
-	// Encode each path segment individually so that "/" in the model ID remains
-	// a literal slash (required for "brand/model" style IDs) while other
-	// reserved characters like spaces, %, ?, # are properly escaped.
+	if err := r.http.get(ctx, modelPath(modelID), nil, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// Parameters returns every parameter of a model's surface with its
+// description, value schema, defaults per endpoint, endpoint spellings and
+// which providers support it.
+//
+// The modelID may contain slashes (e.g. "openai/gpt-4o-mini"); they are
+// preserved, other special characters are percent-encoded per segment.
+func (r *ModelsResource) Parameters(ctx context.Context, modelID string) (*ModelParameters, error) {
+	var p ModelParameters
+	if err := r.http.get(ctx, modelParametersPath(modelID), nil, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// modelPath builds /v1/models/{model_id}, encoding each path segment
+// individually so that "/" in the model ID remains a literal slash (required
+// for "brand/model" style IDs) while other reserved characters like spaces,
+// %, ?, # are properly escaped.
+func modelPath(modelID string) string {
 	segments := strings.Split(modelID, "/")
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
-	if err := r.http.get(ctx, "/v1/models/"+strings.Join(segments, "/"), nil, &m); err != nil {
-		return nil, err
-	}
-	return &m, nil
+	return "/v1/models/" + strings.Join(segments, "/")
+}
+
+// modelParametersPath builds /v1/models/{model_id}/parameters.
+func modelParametersPath(modelID string) string {
+	return modelPath(modelID) + "/parameters"
 }
