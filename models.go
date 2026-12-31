@@ -12,6 +12,74 @@ type ModelsResource struct {
 	http *httpClient
 }
 
+// ---------------------------------------------------------------------------
+// Model parameters (GET /v1/models/{model_id}/parameters)
+// ---------------------------------------------------------------------------
+
+// Parameter support values reported by GET /v1/models/{model_id}/parameters.
+const (
+	// ParameterSupportAll means every provider of the model supports the parameter.
+	ParameterSupportAll = "all"
+	// ParameterSupportSome means at least one, but not every, provider supports it.
+	ParameterSupportSome = "some"
+	// ParameterSupportNone means no provider of the model supports it.
+	ParameterSupportNone = "none"
+	// ParameterSupportUnknown means no provider of the model has a verdict for
+	// the parameter. An unknown parameter names no provider.
+	ParameterSupportUnknown = "unknown"
+)
+
+// ModelParameter describes one parameter of a model's request surface.
+type ModelParameter struct {
+	// Name is the parameter name.
+	Name string `json:"name"`
+	// Description explains what the parameter does.
+	Description string `json:"description,omitempty"`
+	// Schema is the JSON schema of the parameter's value.
+	Schema map[string]any `json:"schema,omitempty"`
+	// Defaults maps an endpoint to the value assumed when a request omits
+	// the parameter.
+	Defaults map[string]any `json:"defaults,omitempty"`
+	// Endpoints maps an endpoint to the spelling it uses for the parameter.
+	Endpoints map[string]string `json:"endpoints,omitempty"`
+	// Support is one of the ParameterSupport* constants.
+	Support string `json:"support"`
+	// Providers lists the providers that support the parameter.
+	Providers []string `json:"providers,omitempty"`
+}
+
+// ModelParameters is the response of GET /v1/models/{model_id}/parameters.
+type ModelParameters struct {
+	// ModelID is the model the parameters belong to.
+	ModelID string `json:"model_id,omitempty"`
+	// Published reports whether the parameter matrix is published.
+	Published bool `json:"published"`
+	// Parameters lists every parameter of the model's surface.
+	Parameters []ModelParameter `json:"parameters"`
+}
+
+// ProviderDiscount is the optional pricing.provider_discount object on model
+// listings. It names the provider a request goes to first when that provider
+// gives the caller a deal above the published discount_pct (or when none is
+// published). Listed rates are not lowered by it.
+type ProviderDiscount struct {
+	// Provider is the provider slug, as exposed by /v1/models/{id}/providers.
+	Provider string `json:"provider"`
+	// DiscountPct is the provider-scoped discount as a decimal string, e.g. "10.00".
+	DiscountPct string `json:"discount_pct"`
+}
+
+// modelPath builds a /v1/models/... path for modelID, keeping "/" in the id
+// as a literal slash and percent-encoding each segment. suffix is appended
+// verbatim (e.g. "/parameters").
+func modelPath(modelID, suffix string) string {
+	segments := strings.Split(modelID, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return "/v1/models/" + strings.Join(segments, "/") + suffix
+}
+
 // List returns all available models. Pass optional params to filter by free,
 // type, or provider.
 func (r *ModelsResource) List(ctx context.Context, params ListModelsParams) ([]ModelInfo, error) {
@@ -99,15 +167,20 @@ func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (
 // characters are percent-encoded per segment.
 func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelInfo, error) {
 	var m ModelInfo
-	// Encode each path segment individually so that "/" in the model ID remains
-	// a literal slash (required for "brand/model" style IDs) while other
-	// reserved characters like spaces, %, ?, # are properly escaped.
-	segments := strings.Split(modelID, "/")
-	for i, s := range segments {
-		segments[i] = url.PathEscape(s)
-	}
-	if err := r.http.get(ctx, "/v1/models/"+strings.Join(segments, "/"), nil, &m); err != nil {
+	if err := r.http.get(ctx, modelPath(modelID, ""), nil, &m); err != nil {
 		return nil, err
 	}
 	return &m, nil
+}
+
+// Parameters returns every parameter of a model's surface via
+// GET /v1/models/{model_id}/parameters: description, value schema, defaults,
+// endpoint spellings and which providers support each one. The names with
+// Support == ParameterSupportAll equal the model's supported_parameters.
+func (r *ModelsResource) Parameters(ctx context.Context, modelID string) (*ModelParameters, error) {
+	var p ModelParameters
+	if err := r.http.get(ctx, modelPath(modelID, "/parameters"), nil, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
