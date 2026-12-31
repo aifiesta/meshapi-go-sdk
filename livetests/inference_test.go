@@ -2,6 +2,8 @@ package livetest
 
 import (
 	"context"
+	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -10,7 +12,9 @@ import (
 
 // batchModel is the model used for all batch live tests. Not all models support
 // the Batch API; this one is known to have batching enabled.
-const batchModel = "openai/gpt-5-nano"
+const batchModel = "openai/gpt-4o-mini"
+
+var alreadyFinished = regexp.MustCompile(`Cannot cancel a batch with status '(completed|finalizing)'`)
 
 func batchRequests(tag string) []meshapi.BatchRequestItem {
 	return []meshapi.BatchRequestItem{
@@ -192,6 +196,12 @@ func TestLive_Batches_Lifecycle(t *testing.T) {
 	t.Logf("[PASS] batches.get -> status=%v", gotBatch.Status)
 
 	cancelled, err := client.Batches.Cancel(ctx, batch.ID)
+	var apiErr *meshapi.MeshAPIError
+	if errors.As(err, &apiErr) && alreadyFinished.MatchString(apiErr.Message) {
+		// A two-line batch can finish before the cancel arrives.
+		t.Logf("[PASS] batches.cancel -> %s", apiErr.Message)
+		return
+	}
 	if err != nil {
 		t.Fatalf("batches.cancel: %v", err)
 	}
