@@ -8,9 +8,9 @@ import (
 	meshapi "meshapi-go-sdk"
 )
 
-// 1x1 transparent PNG, used when MESHAPI_IMAGE_EDIT_INPUT is not provided.
-const pixelPNG = "data:image/png;base64," +
-	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+// Solid red 256x256 PNG, used when MESHAPI_IMAGE_EDIT_INPUT is not provided.
+const redPNG = "data:image/png;base64," +
+	"iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAACAElEQVR42u3TQQ0AAAgDsSmZfynI4o0GmlTBJZdp4a1IgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAADKACBgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAEwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADIABVMAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMANcCAHAPPcJ02HMAAAAASUVORK5CYII="
 
 func TestLive_Images_Edit(t *testing.T) {
 	model := liveEnv("MESHAPI_IMAGE_EDIT_MODEL", "")
@@ -20,7 +20,7 @@ func TestLive_Images_Edit(t *testing.T) {
 	client := newClient(t)
 	ctx := context.Background()
 
-	source := liveEnv("MESHAPI_IMAGE_EDIT_INPUT", pixelPNG)
+	source := liveEnv("MESHAPI_IMAGE_EDIT_INPUT", redPNG)
 	prompt := "Make the background a solid blue."
 	op := "edit"
 
@@ -34,11 +34,6 @@ func TestLive_Images_Edit(t *testing.T) {
 		var apiErr *meshapi.MeshAPIError
 		if errors.As(err, &apiErr) {
 			switch {
-			case apiErr.Status == 400 && apiErr.Code == "invalid_request":
-				// Upstream (provider) content/safety rejection of the synthetic
-				// test image — the SDK request reached the provider, so the
-				// request path is validated. Skip rather than fail.
-				t.Skipf("provider rejected the test image: %s", apiErr.Message)
 			case (apiErr.Status == 400 || apiErr.Status == 501) &&
 				(apiErr.Code == "model_capability_not_supported" || apiErr.Code == "not_implemented"):
 				t.Skipf("model does not support image edits: %s", apiErr.Code)
