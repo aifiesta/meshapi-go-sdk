@@ -12,6 +12,14 @@ type ModelsResource struct {
 	http *httpClient
 }
 
+// ModelParameters is the parameter listing for one model, as returned by
+// GET /v1/models/{model_id}/parameters.
+//
+// Each parameter entry may carry provider_defaults: for each supporting
+// provider, the value it applies when a request omits the parameter, with
+// its source ("doc", "admin" or "probe") and source_url.
+type ModelParameters map[string]any
+
 // List returns all available models. Pass optional params to filter by free,
 // type, or provider.
 func (r *ModelsResource) List(ctx context.Context, params ListModelsParams) ([]ModelInfo, error) {
@@ -56,6 +64,26 @@ func (r *ModelsResource) Paid(ctx context.Context) ([]ModelInfo, error) {
 
 // Search returns a paginated, filtered page of the model catalog (DB-only).
 func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (*ModelsPage, error) {
+	return r.search(ctx, modelSearchQuery(params, ""))
+}
+
+// SearchByParameter is Search filtered to models that accept the named
+// request parameter (sent as ?parameter=). An empty parameter behaves like
+// Search.
+func (r *ModelsResource) SearchByParameter(ctx context.Context, parameter string, params ModelSearchParams) (*ModelsPage, error) {
+	return r.search(ctx, modelSearchQuery(params, parameter))
+}
+
+func (r *ModelsResource) search(ctx context.Context, qs url.Values) (*ModelsPage, error) {
+	var page ModelsPage
+	if err := r.http.get(ctx, "/v1/models/search", qs, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+// modelSearchQuery builds the /v1/models/search query string.
+func modelSearchQuery(params ModelSearchParams, parameter string) url.Values {
 	qs := url.Values{}
 	if params.Q != nil {
 		qs.Set("q", *params.Q)
@@ -87,11 +115,10 @@ func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (
 	if params.Offset != nil {
 		qs.Set("offset", strconv.Itoa(*params.Offset))
 	}
-	var page ModelsPage
-	if err := r.http.get(ctx, "/v1/models/search", qs, &page); err != nil {
-		return nil, err
+	if parameter != "" {
+		qs.Set("parameter", parameter)
 	}
-	return &page, nil
+	return qs
 }
 
 // Get returns a single model's detail by id (e.g. "openai/gpt-4o").
@@ -99,15 +126,29 @@ func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (
 // characters are percent-encoded per segment.
 func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelInfo, error) {
 	var m ModelInfo
-	// Encode each path segment individually so that "/" in the model ID remains
-	// a literal slash (required for "brand/model" style IDs) while other
-	// reserved characters like spaces, %, ?, # are properly escaped.
+	if err := r.http.get(ctx, modelPath(modelID), nil, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// Parameters returns the request parameters a model accepts, including each
+// parameter's provider_defaults, from GET /v1/models/{model_id}/parameters.
+func (r *ModelsResource) Parameters(ctx context.Context, modelID string) (ModelParameters, error) {
+	var p ModelParameters
+	if err := r.http.get(ctx, modelPath(modelID)+"/parameters", nil, &p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// modelPath encodes each path segment individually so that "/" in the model
+// ID remains a literal slash (required for "brand/model" style IDs) while
+// other reserved characters like spaces, %, ?, # are properly escaped.
+func modelPath(modelID string) string {
 	segments := strings.Split(modelID, "/")
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
-	if err := r.http.get(ctx, "/v1/models/"+strings.Join(segments, "/"), nil, &m); err != nil {
-		return nil, err
-	}
-	return &m, nil
+	return "/v1/models/" + strings.Join(segments, "/")
 }
