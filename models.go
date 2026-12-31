@@ -3,111 +3,129 @@ package meshapi
 import (
 	"context"
 	"net/url"
-	"strconv"
 	"strings"
 )
 
-// ModelsResource provides access to the /v1/models endpoints.
+// ---------------------------------------------------------------------------
+// Model catalog types
+// ---------------------------------------------------------------------------
+
+// ModelOut is one entry of the model catalog returned by GET /v1/models and
+// GET /v1/models/{model_id}.
+type ModelOut struct {
+	ID      string `json:"id"`
+	Object  string `json:"object,omitempty"`
+	Created int64  `json:"created,omitempty"`
+	OwnedBy string `json:"owned_by,omitempty"`
+	Name    string `json:"name,omitempty"`
+
+	// SupportedParameters lists the request parameters that every active
+	// provider of this model supports.
+	//
+	// A nil slice means the list is not published for this model (for
+	// example while a provider's list is incomplete). A non-nil empty slice
+	// means the list is known and empty. Use SupportsParameter to tell the
+	// two cases apart.
+	SupportedParameters []string `json:"supported_parameters"`
+}
+
+// SupportsParameter reports whether name appears in SupportedParameters.
+// known is false when the model carries no published list, in which case
+// supported is always false and callers should not treat the parameter as
+// refused.
+func (m ModelOut) SupportsParameter(name string) (supported bool, known bool) {
+	return containsParameter(m.SupportedParameters, name)
+}
+
+// ModelProviderOut is one provider row returned by
+// GET /v1/models/{model_id}/providers.
+type ModelProviderOut struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model,omitempty"`
+
+	// SupportedParameters lists the request parameters this provider
+	// supports for the model. A nil slice means the list is not published
+	// for this provider.
+	SupportedParameters []string `json:"supported_parameters"`
+}
+
+// SupportsParameter reports whether name appears in this provider's
+// SupportedParameters. known is false when the provider carries no
+// published list.
+func (p ModelProviderOut) SupportsParameter(name string) (supported bool, known bool) {
+	return containsParameter(p.SupportedParameters, name)
+}
+
+func containsParameter(list []string, name string) (bool, bool) {
+	if list == nil {
+		return false, false
+	}
+	for _, p := range list {
+		if p == name {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// ModelList is the response envelope of GET /v1/models.
+type ModelList struct {
+	Object string     `json:"object,omitempty"`
+	Data   []ModelOut `json:"data"`
+}
+
+// ModelProviderList is the response envelope of
+// GET /v1/models/{model_id}/providers.
+type ModelProviderList struct {
+	Object string             `json:"object,omitempty"`
+	Data   []ModelProviderOut `json:"data"`
+}
+
+// ---------------------------------------------------------------------------
+// Models resource
+// ---------------------------------------------------------------------------
+
+// ModelsResource wraps the /v1/models endpoints.
 type ModelsResource struct {
 	http *httpClient
 }
 
-// List returns all available models. Pass optional params to filter by free,
-// type, or provider.
-func (r *ModelsResource) List(ctx context.Context, params ListModelsParams) ([]ModelInfo, error) {
-	qs := url.Values{}
-	if params.Free != nil {
-		if *params.Free {
-			qs.Set("free", "true")
-		} else {
-			qs.Set("free", "false")
-		}
-	}
-	if params.Type != nil {
-		qs.Set("type", *params.Type)
-	}
-	if params.Provider != nil {
-		qs.Set("provider", *params.Provider)
-	}
-	var models []ModelInfo
-	if err := r.http.get(ctx, "/v1/models", qs, &models); err != nil {
+// List returns the model catalog from GET /v1/models. Each model carries
+// SupportedParameters when the catalog publishes it.
+func (r *ModelsResource) List(ctx context.Context) (*ModelList, error) {
+	var out ModelList
+	if err := r.http.get(ctx, "/v1/models", &out); err != nil {
 		return nil, err
 	}
-	return models, nil
+	return &out, nil
 }
 
-// Free returns only free-tier models.
-//
-// Convenience wrapper over List with Free=true. The backend's /v1/models/free
-// shortcut was removed in favour of the ?free= query parameter; this method
-// stays so callers don't have to change.
-func (r *ModelsResource) Free(ctx context.Context) ([]ModelInfo, error) {
-	free := true
-	return r.List(ctx, ListModelsParams{Free: &free})
-}
-
-// Paid returns only paid-tier models.
-//
-// Convenience wrapper over List with Free=false — see Free.
-func (r *ModelsResource) Paid(ctx context.Context) ([]ModelInfo, error) {
-	free := false
-	return r.List(ctx, ListModelsParams{Free: &free})
-}
-
-// Search returns a paginated, filtered page of the model catalog (DB-only).
-func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (*ModelsPage, error) {
-	qs := url.Values{}
-	if params.Q != nil {
-		qs.Set("q", *params.Q)
-	}
-	if params.Free != nil {
-		qs.Set("free", strconv.FormatBool(*params.Free))
-	}
-	if params.Discounted != nil {
-		qs.Set("discounted", strconv.FormatBool(*params.Discounted))
-	}
-	for _, m := range params.InputModality {
-		qs.Add("input_modality", m)
-	}
-	for _, m := range params.OutputModality {
-		qs.Add("output_modality", m)
-	}
-	for _, b := range params.Brand {
-		qs.Add("brand", b)
-	}
-	if params.Sort != nil {
-		qs.Set("sort", *params.Sort)
-	}
-	if params.Order != nil {
-		qs.Set("order", *params.Order)
-	}
-	if params.Limit != nil {
-		qs.Set("limit", strconv.Itoa(*params.Limit))
-	}
-	if params.Offset != nil {
-		qs.Set("offset", strconv.Itoa(*params.Offset))
-	}
-	var page ModelsPage
-	if err := r.http.get(ctx, "/v1/models/search", qs, &page); err != nil {
+// Get returns a single model from GET /v1/models/{model_id}.
+func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelOut, error) {
+	var out ModelOut
+	if err := r.http.get(ctx, "/v1/models/"+escapeModelID(modelID), &out); err != nil {
 		return nil, err
 	}
-	return &page, nil
+	return &out, nil
 }
 
-// Get returns a single model's detail by id (e.g. "openai/gpt-4o").
-// The modelID may contain slashes (which are preserved); other special
-// characters are percent-encoded per segment.
-func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelInfo, error) {
-	var m ModelInfo
-	// Encode each path segment individually so that "/" in the model ID remains
-	// a literal slash (required for "brand/model" style IDs) while other
-	// reserved characters like spaces, %, ?, # are properly escaped.
-	segments := strings.Split(modelID, "/")
-	for i, s := range segments {
-		segments[i] = url.PathEscape(s)
-	}
-	if err := r.http.get(ctx, "/v1/models/"+strings.Join(segments, "/"), nil, &m); err != nil {
+// ListProviders returns the provider rows for a model from
+// GET /v1/models/{model_id}/providers. Each row carries that provider's own
+// SupportedParameters when published.
+func (r *ModelsResource) ListProviders(ctx context.Context, modelID string) (*ModelProviderList, error) {
+	var out ModelProviderList
+	if err := r.http.get(ctx, "/v1/models/"+escapeModelID(modelID)+"/providers", &out); err != nil {
 		return nil, err
 	}
-	return &m, nil
+	return &out, nil
+}
+
+// escapeModelID escapes each segment of a model id such as
+// "openai/gpt-4o-mini" while keeping the separating slashes.
+func escapeModelID(id string) string {
+	parts := strings.Split(id, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }
