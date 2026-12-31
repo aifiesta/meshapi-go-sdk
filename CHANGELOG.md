@@ -4,6 +4,8 @@
 
 ### Added
 
+- Live tests use models that are still served, and the failure alert names the failed
+  tests. No change to the SDK itself.
 - Contract drift check: `cmd/dumpsurface` dumps the SDK's typed surface and a CI
   workflow (`contract-check`) compares it with the pinned public spec snapshot in
   `contract/`, failing on new drift or stale baseline entries.
