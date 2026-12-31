@@ -2,6 +2,7 @@ package meshapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strconv"
 	"strings"
@@ -10,6 +11,21 @@ import (
 // ModelsResource provides access to the /v1/models endpoints.
 type ModelsResource struct {
 	http *httpClient
+}
+
+// ModelSearchOption adds optional query parameters to a Search request on
+// top of the fields in ModelSearchParams.
+type ModelSearchOption func(qs url.Values)
+
+// WithParameter filters the model catalog by a request parameter name
+// (for example "tools" or "dimensions"). It is sent as ?parameter= on
+// GET /v1/models/search. An empty name adds nothing.
+func WithParameter(name string) ModelSearchOption {
+	return func(qs url.Values) {
+		if name != "" {
+			qs.Set("parameter", name)
+		}
+	}
 }
 
 // List returns all available models. Pass optional params to filter by free,
@@ -55,7 +71,43 @@ func (r *ModelsResource) Paid(ctx context.Context) ([]ModelInfo, error) {
 }
 
 // Search returns a paginated, filtered page of the model catalog (DB-only).
-func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (*ModelsPage, error) {
+//
+// Pass options such as WithParameter to add filters that are not part of
+// ModelSearchParams. Existing calls without options are unchanged.
+func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams, opts ...ModelSearchOption) (*ModelsPage, error) {
+	var page ModelsPage
+	if err := r.http.get(ctx, "/v1/models/search", modelSearchQuery(params, opts...), &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+// Get returns a single model's detail by id (e.g. "openai/gpt-4o").
+// The modelID may contain slashes (which are preserved); other special
+// characters are percent-encoded per segment.
+func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelInfo, error) {
+	var m ModelInfo
+	if err := r.http.get(ctx, modelPath(modelID), nil, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// Parameters returns the request parameters documented for a model, from
+// GET /v1/models/{model_id}/parameters.
+//
+// The body is returned undecoded so callers can unmarshal it into their own
+// type. The modelID follows the same encoding rules as Get.
+func (r *ModelsResource) Parameters(ctx context.Context, modelID string) (json.RawMessage, error) {
+	var raw json.RawMessage
+	if err := r.http.get(ctx, modelParametersPath(modelID), nil, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// modelSearchQuery builds the query string for GET /v1/models/search.
+func modelSearchQuery(params ModelSearchParams, opts ...ModelSearchOption) url.Values {
 	qs := url.Values{}
 	if params.Q != nil {
 		qs.Set("q", *params.Q)
@@ -87,27 +139,31 @@ func (r *ModelsResource) Search(ctx context.Context, params ModelSearchParams) (
 	if params.Offset != nil {
 		qs.Set("offset", strconv.Itoa(*params.Offset))
 	}
-	var page ModelsPage
-	if err := r.http.get(ctx, "/v1/models/search", qs, &page); err != nil {
-		return nil, err
+	for _, opt := range opts {
+		if opt != nil {
+			opt(qs)
+		}
 	}
-	return &page, nil
+	return qs
 }
 
-// Get returns a single model's detail by id (e.g. "openai/gpt-4o").
-// The modelID may contain slashes (which are preserved); other special
-// characters are percent-encoded per segment.
-func (r *ModelsResource) Get(ctx context.Context, modelID string) (*ModelInfo, error) {
-	var m ModelInfo
-	// Encode each path segment individually so that "/" in the model ID remains
-	// a literal slash (required for "brand/model" style IDs) while other
-	// reserved characters like spaces, %, ?, # are properly escaped.
+// escapeModelID encodes each path segment individually so that "/" in the
+// model ID remains a literal slash (required for "brand/model" style IDs)
+// while other reserved characters like spaces, %, ?, # are properly escaped.
+func escapeModelID(modelID string) string {
 	segments := strings.Split(modelID, "/")
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
 	}
-	if err := r.http.get(ctx, "/v1/models/"+strings.Join(segments, "/"), nil, &m); err != nil {
-		return nil, err
-	}
-	return &m, nil
+	return strings.Join(segments, "/")
+}
+
+// modelPath returns the path for GET /v1/models/{model_id}.
+func modelPath(modelID string) string {
+	return "/v1/models/" + escapeModelID(modelID)
+}
+
+// modelParametersPath returns the path for GET /v1/models/{model_id}/parameters.
+func modelParametersPath(modelID string) string {
+	return modelPath(modelID) + "/parameters"
 }
